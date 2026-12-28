@@ -30,7 +30,11 @@
     #line{display:flex;justify-content:space-between;align-items:baseline;letter-spacing:.065em;font-size:max(13px,calc(20 * var(--unit)));text-transform:uppercase}
     #pct{color:var(--gold);font-variant-numeric:tabular-nums}
     #bar{margin-top:calc(9 * var(--unit));height:max(5px,calc(8 * var(--unit)));background:#464036;transform:skewX(-20deg);overflow:hidden}
-    #fill{height:100%;width:100%;transform-origin:left;transform:scaleX(0);background:var(--gold);transition:transform .2s ease-out}
+    #fill{height:100%;width:100%;transform-origin:left;transform:scaleX(0);background:var(--gold);transition:transform .15s linear;overflow:hidden}
+    #fill::after{content:"";display:block;height:100%;background:linear-gradient(100deg,transparent 34%,#fff9 50%,transparent 66%);animation:sweep 1.7s linear infinite}
+    @keyframes sweep{from{transform:translateX(-80%)}to{transform:translateX(80%)}}
+    #details{margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;font:500 max(12px,calc(14 * var(--unit)))/1.35 Arial,sans-serif;font-variant-numeric:tabular-nums;color:#decfba;text-align:left}
+    #elapsed{white-space:nowrap}
     #tip{margin-top:calc(27 * var(--unit));font:500 max(12px,calc(15 * var(--unit)))/1.45 Arial,sans-serif;text-align:left;color:#dacdb6}
     kbd{border:1px solid #8c7960;border-radius:3px;padding:1px .45em;font:700 .91em Arial;color:var(--paper);margin:0 2px}
     button{background:var(--gold);border:0;color:#271d0e;cursor:pointer;text-transform:uppercase;font:inherit;letter-spacing:.05em;padding:.48em 1.25em;border-radius:2px}
@@ -47,7 +51,7 @@
       #cover::before{background-position:74% 50%;opacity:.5}
       #intro{left:50%;transform:translate(-50%,-48%)}
     }
-    @media(prefers-reduced-motion:reduce){#cover,#fill{transition:none}}
+    @media(prefers-reduced-motion:reduce){#cover,#fill{transition:none}#fill::after{animation:none}}
     [hidden]{display:none!important}
   </style>
 </head>
@@ -58,8 +62,9 @@
       <div id="crest" aria-hidden="true"><i></i><span></span><i></i></div>
       <h1>ZOMBIE <b>TD</b></h1>
       <div id="readout">
-        <div id="line"><span id="state" role="status">Loading</span><span id="pct">0%</span></div>
+        <div id="line"><span id="state" role="status">Downloading game</span><span id="pct">0%</span></div>
         <div id="bar" role="progressbar" aria-label="Loading game" aria-valuenow="0"><div id="fill"></div></div>
+        <div id="details"><span id="bytes">Connecting…</span><span id="elapsed"></span></div>
         <div id="tip">Press <kbd>F</kbd> for fullscreen</div>
         <button id="again" hidden>Try again</button>
       </div>
@@ -79,8 +84,15 @@
     'use strict';
     const byId = id => document.getElementById(id);
     const canvas = byId('game'), cover = byId('cover'), message = byId('message');
-    const files = {"loader": "ZombieTD.loader.js", "framework": "ZombieTD.framework.js.unityweb", "wasm": "ZombieTD.wasm.unityweb"};
-    let failed = false, active = false, hideTimer, highWater = 0, dataUrl;
+    const assets = {"wasm":{"path":"ZombieTD.wasm.unityweb","size":12149969,"label":"game code"},"part1":{"path":"ZombieTD.data-1.bin","size":21021450,"label":"game data"},"part2":{"path":"ZombieTD.data-2.bin","size":21021449,"label":"game data"},"framework":{"path":"ZombieTD.framework.js.unityweb","size":74513,"label":"the game engine"},"loader":{"path":"ZombieTD.loader.js","size":48105,"label":"the game loader"}};
+    const entries = Object.values(assets);
+    const total = entries.reduce((n, a) => n + a.size, 0);
+    const urls = [], started = performance.now();
+    let failed = false, active = false, hideTimer, timer, readyAt = 0, unityProgress = 0;
+    const mb = n => (n / 1e6).toFixed(1);
+    const status = byId('state'), detail = byId('bytes'), tip = byId('tip');
+    const shortcut = tip.innerHTML;
+    const release = () => { for (const url of urls.splice(0)) URL.revokeObjectURL(url); };
     const inform = text => {
       message.textContent = text;
       message.hidden = false;
@@ -90,24 +102,55 @@
     function fail(err) {
       if (failed) return;
       failed = true;
-      if (dataUrl) URL.revokeObjectURL(dataUrl);
+      clearInterval(timer);
+      for (const asset of entries) asset.controller?.abort();
+      release();
       console.error(err);
       cover.hidden = false;
       cover.classList.remove('ready');
       byId('state').textContent = active ? 'Game interrupted' : 'Could not load game';
-      byId('bar').hidden = byId('pct').hidden = true;
+      byId('details').hidden = byId('bar').hidden = byId('pct').hidden = true;
       byId('tip').className = 'failed';
       byId('tip').textContent = String(err && err.message || err).replace(/<[^>]+>/g, ' ').slice(0, 350);
       byId('again').hidden = false;
     }
-    function progress(p) {
-      if (failed) return;
-      const amount = Math.max(highWater, Math.min(100, Math.round(p * 100)));
-      highWater = amount;
+    function paint() {
+      if (failed || active) return;
+      const now = performance.now();
+      const elapsed = Math.floor((now - started) / 1000);
+      byId('elapsed').textContent = Math.floor(elapsed/60) + ':' + String(elapsed%60).padStart(2,'0');
+      const bytes = entries.reduce((n,a) => n + (a.loaded || 0), 0);
+      let amount = Math.floor(90 * bytes / total);
+      let notice = '';
+      if (!readyAt) {
+        const pending = entries.filter(a => !a.finished);
+        const slow = pending.find(a => now - a.last > 4500);
+        const retry = pending.find(a => a.attempt > 1);
+        status.textContent = retry ? 'Retrying download' : 'Downloading game';
+        detail.textContent = mb(bytes) + ' / ' + mb(total) + ' MB';
+        if (slow) {
+          const next = Math.max(1,Math.ceil((slow.last + slow.timeout - now)/1000));
+          notice = 'Waiting for ' + slow.label + '. ' + (slow.attempt < 3 ? 'Retrying in ' + next + 's.' : 'Checking the connection…');
+        } else if (retry) {
+          notice = 'Resuming ' + retry.label + ' (attempt ' + retry.attempt + ' of 3).';
+        } else if (pending.length === 1) {
+          notice = 'Loading ' + pending[0].label + '…';
+        }
+      } else {
+        const since = now - readyAt;
+        status.textContent = 'Starting game';
+        detail.textContent = unityProgress < .85 ? 'Unpacking files…' : 'Preparing the menu…';
+        amount = Math.min(99, 90 + Math.floor(unityProgress * 10));
+        if (since > 25000) {
+          notice = 'Startup is taking longer than usual.';
+          byId('again').hidden = false;
+        }
+      }
+      if (notice) tip.textContent = notice;
+      else if (!tip.querySelector('kbd')) tip.innerHTML = shortcut;
       byId('bar').setAttribute('aria-valuenow', String(amount));
       byId('fill').style.transform = 'scaleX(' + amount / 100 + ')';
       byId('pct').textContent = amount + '%';
-      if (amount >= 90) byId('state').textContent = 'Starting game';
     }
     byId('again').onclick = () => location.reload();
     canvas.addEventListener('contextmenu', event => event.preventDefault());
@@ -139,44 +182,97 @@
       event.preventDefault();
       toggleFullscreen();
     }, true);
-    // Download both halves in parallel and pass the original gzip stream to Unity.
-    async function loadData() {
-      const sizes = [21021450, 21021449];
-      const total = sizes[0] + sizes[1];
-      let loaded = 0;
-      const parts = await Promise.all(sizes.map(async (size, i) => {
-        const response = await fetch('ZombieTD.data-' + (i + 1) + '.bin');
-        if (!response.ok) throw new Error('Game download failed (HTTP ' + response.status + ').');
-        const bytes = new Uint8Array(size);
-        const reader = response.body.getReader();
-        let used = 0;
-        while (true) {
-          const {done, value} = await reader.read();
-          if (done) break;
-          bytes.set(value, used);
-          used += value.byteLength;
-          loaded += value.byteLength;
-          progress(0.63 * loaded / total);
+    // Timeout only when a transfer stops advancing. Keep completed downloads on retries.
+    async function download(asset) {
+      const buffer = new Uint8Array(asset.size);
+      asset.loaded = 0;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        if (failed) return;
+        asset.attempt = attempt;
+        asset.timeout = [15000,20000,45000][attempt-1];
+        const controller = asset.controller = new AbortController();
+        let deadline;
+        function touch() {
+          asset.last = performance.now();
+          clearTimeout(deadline);
+          deadline = setTimeout(() => controller.abort(),asset.timeout);
         }
-        if (used !== size) throw new Error('Game download incomplete. Please reload.');
-        return bytes;
-      }));
-      return URL.createObjectURL(new Blob(parts, {type:'application/octet-stream'}));
+        touch();
+        try {
+          const offset = asset.loaded;
+          const headers = offset ? {Range:'bytes=' + offset + '-'} : {};
+          const res = await fetch(asset.path, {
+            signal:controller.signal,headers,cache:attempt === 1 ? 'default' : 'no-store'
+          });
+          if (res.status === 206) {
+            const expected = 'bytes ' + offset + '-' + (asset.size-1) + '/' + asset.size;
+            if (res.headers.get('Content-Range') !== expected) {
+              asset.loaded = 0;
+              throw new Error('Unexpected partial response');
+            }
+          } else if (res.status === 200) {
+            // A host without byte-range support can still send the entire file.
+            asset.loaded = 0;
+          } else {
+            if (res.status === 416) asset.loaded = 0;
+            throw new Error('HTTP ' + res.status);
+          }
+          const reader = res.body.getReader();
+          for (;;) {
+            const {done,value} = await reader.read();
+            if (done) break;
+            if (!value.byteLength) continue;
+            if (asset.loaded + value.byteLength > asset.size) {
+              asset.loaded = 0;
+              throw new Error('Unexpected download size');
+            }
+            buffer.set(value,asset.loaded);
+            asset.loaded += value.byteLength;
+            touch();
+          }
+          if (asset.loaded !== asset.size) throw new Error('Incomplete download');
+          asset.blob = new Blob([buffer]);
+          asset.finished = true;
+          return;
+        } catch (error) {
+          controller.abort();
+          if (failed) return;
+          console.warn('Download attempt ' + attempt + ' failed for ' + asset.path, error);
+          if (asset.loaded === asset.size) asset.loaded = 0;
+          if (attempt === 3) throw new Error('Could not load ' + asset.label + '. Check your connection and try again.');
+          await new Promise(resolve => setTimeout(resolve,attempt * 500));
+        } finally {
+          clearTimeout(deadline);
+          asset.controller = null;
+        }
+      }
+    }
+    function fileURL(keys,type='application/octet-stream') {
+      const url = URL.createObjectURL(new Blob(keys.map(k=>assets[k].blob), {type}));
+      for (const k of keys) delete assets[k].blob;
+      urls.push(url);
+      return url;
     }
     async function start() {
       if (location.protocol === 'file:') throw new Error('Open the game from its website to play.');
       if (!window.WebAssembly || !window.WebGL2RenderingContext)
         throw new Error('This game needs WebGL 2 and WebAssembly. Try a recent desktop browser with hardware acceleration enabled.');
+      timer = setInterval(paint,150);
+      await Promise.all(entries.map(download));
+      if (failed) return;
+      readyAt = performance.now();
+      paint();
+      const dataUrl = fileURL(['part1','part2']);
+      const codeUrl = fileURL(['wasm']), frameworkUrl = fileURL(['framework']);
       await new Promise((ok, no) => {
         const script = document.createElement('script');
-        script.src = files.loader;
+        script.src = fileURL(['loader'],'text/javascript');
         script.onload = ok;
         script.onerror = () => no(new Error('The Unity loader could not start. Check the game files and reload.'));
         document.body.appendChild(script);
       });
-      dataUrl = await loadData();
       const config = {
-        dataUrl, frameworkUrl:files.framework, codeUrl:files.wasm,
+        dataUrl, frameworkUrl, codeUrl,
         streamingAssetsUrl:'StreamingAssets', companyName:'DefaultCompany', productName:'Zombie TD',
         productVersion:'0.1.0', arguments:[], autoSyncPersistentDataPath:true,
         matchWebGLToCanvasSize:true,
@@ -184,12 +280,17 @@
         showBanner:(message,type) => { if (type === 'error') fail(message); else console.warn(message); },
         errorHandler:message => { fail(message); return true; }
       };
-      config.cacheControl = url => url.startsWith('blob:') ? 'no-store' : 'must-revalidate';
-      await createUnityInstance(canvas, config, p => progress(.63 + .37 * p));
-      URL.revokeObjectURL(dataUrl);
+      config.cacheControl = () => 'no-store';
+      await createUnityInstance(canvas, config, p => { unityProgress = Math.max(unityProgress,p); paint(); });
+      release();
       if (failed) return;
       active = true;
-      progress(1);
+      clearInterval(timer);
+      byId('again').hidden = true;
+      byId('bar').setAttribute('aria-valuenow','100');
+      byId('fill').style.transform = 'scaleX(1)';
+      byId('pct').textContent = '100%';
+      detail.textContent = 'Ready';
       setTimeout(() => expand.classList.add('quiet'), 8000);
       canvas.focus({preventScroll:true});
       requestAnimationFrame(() => requestAnimationFrame(() => cover.classList.add('ready')));
