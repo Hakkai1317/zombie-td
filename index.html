@@ -56,7 +56,7 @@
   </style>
 </head>
 <body>
-  <canvas id="game" tabindex="0" width="1280" height="720" aria-label="Zombie TD. Press F for fullscreen. Use the Controls menu for keyboard and mouse bindings."></canvas>
+  <canvas id="game" tabindex="0" width="1280" height="720" aria-label="Zombie TD. Press F for fullscreen. Open Settings, then Controls for keyboard and mouse bindings."></canvas>
   <div id="cover">
     <div id="intro">
       <div id="crest" aria-hidden="true"><i></i><span></span><i></i></div>
@@ -84,7 +84,7 @@
     'use strict';
     const byId = id => document.getElementById(id);
     const canvas = byId('game'), cover = byId('cover'), message = byId('message');
-    const assets = {"wasm":{"path":"ZombieTD.wasm.unityweb","size":12149969,"label":"game code"},"part1":{"path":"ZombieTD.data-1.bin","size":21021450,"label":"game data"},"part2":{"path":"ZombieTD.data-2.bin","size":21021449,"label":"game data"},"framework":{"path":"ZombieTD.framework.js.unityweb","size":74513,"label":"the game engine"},"loader":{"path":"ZombieTD.loader.js","size":48105,"label":"the game loader"}};
+    const assets = {"wasm":{"path":"ZombieTD-df538ba7.wasm.unityweb","size":12149654,"label":"game code"},"part1":{"path":"ZombieTD-df538ba7.data-1.bin","size":21705537,"label":"game data"},"part2":{"path":"ZombieTD-df538ba7.data-2.bin","size":21705537,"label":"game data"},"framework":{"path":"ZombieTD-df538ba7.framework.js.unityweb","size":74513,"label":"the game engine"},"loader":{"path":"ZombieTD-df538ba7.loader.js","size":48105,"label":"the game loader"}};
     const entries = Object.values(assets);
     const total = entries.reduce((n, a) => n + a.size, 0);
     const urls = [], started = performance.now();
