@@ -84,7 +84,7 @@
     'use strict';
     const byId = id => document.getElementById(id);
     const canvas = byId('game'), cover = byId('cover'), message = byId('message');
-    const assets = {"wasm":{"path":"ZombieTD-df538ba7.wasm.unityweb","size":12149654,"label":"game code"},"part1":{"path":"ZombieTD-df538ba7.data-1.bin","size":21705537,"label":"game data"},"part2":{"path":"ZombieTD-df538ba7.data-2.bin","size":21705537,"label":"game data"},"framework":{"path":"ZombieTD-df538ba7.framework.js.unityweb","size":74513,"label":"the game engine"},"loader":{"path":"ZombieTD-df538ba7.loader.js","size":48105,"label":"the game loader"}};
+    const assets = {"wasm":{"path":"ZombieTD-24cd1f7e.wasm.unityweb","size":12149661,"label":"game code"},"part1":{"path":"ZombieTD-24cd1f7e.data-1.bin","size":21705538,"label":"game data"},"part2":{"path":"ZombieTD-24cd1f7e.data-2.bin","size":21705538,"label":"game data"},"framework":{"path":"ZombieTD-24cd1f7e.framework.js.unityweb","size":74513,"label":"the game engine"},"loader":{"path":"ZombieTD-24cd1f7e.loader.js","size":48105,"label":"the game loader"}};
     const entries = Object.values(assets);
     const total = entries.reduce((n, a) => n + a.size, 0);
     const urls = [], started = performance.now();
